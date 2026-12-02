@@ -22,7 +22,10 @@ def read_json(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
-def report(label, errors):
+def report(label, errors, collected=None):
+    if collected is not None:
+        collected.extend(errors)
+        return not errors
     print('\n===== ' + label + ' =====')
     VALIDATION_ERRORS.extend(errors)
     for error in errors:
@@ -32,18 +35,20 @@ def report(label, errors):
     return not errors
 
 
-def validate_article():
-    VALIDATION_ERRORS.clear()
+def validate_article(data=None, path=None, collected=None):
+    if collected is None:
+        VALIDATION_ERRORS.clear()
+    path = ARTICLE_PATH if path is None else path
     errors = []
     try:
-        d = read_json(ARTICLE_PATH)
+        d = read_json(path) if data is None else data
         a = d['article']
         step = d['step']
         if not isinstance(a, str) or not a.strip():
             raise ValueError('기사 본문 없음')
         if type(step) is not int or not 1 <= step <= 10:
             errors.append('개표 단계 범위 오류')
-        m = re.fullmatch(r'ai_article_step_(\d{2})(?:_.*)?\.json', ARTICLE_PATH.name)
+        m = re.fullmatch(r'ai_article_step_(\d{2})(?:_.*)?\.json', path.name)
         if not m or int(m[1]) != step:
             errors.append('파일명과 개표 단계 불일치')
         if d.get('is_synthetic') is not True or '교육용 시뮬레이션' not in a or '[가상 선거]' not in a:
@@ -56,13 +61,13 @@ def validate_article():
             errors.append('AI 작성 정보 누락')
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         errors.append(f'기사 기본 검사 오류: {e}')
-    return report('기사 기본 검증', errors)
+    return report('기사 기본 검증', errors, collected)
 
 
-def validate_against_source():
+def validate_against_source(data=None, collected=None):
     errors = []
     try:
-        d = read_json(ARTICLE_PATH)
+        d = read_json(ARTICLE_PATH) if data is None else data
         a = d['article']
         step = d['step']
         src = read_json(DATA_DIR / 'election_summary.json')
@@ -139,13 +144,13 @@ def validate_against_source():
                 errors.append(name + ' 선두 불일치')
     except (OSError, ValueError, KeyError, TypeError, StopIteration, AttributeError, ZeroDivisionError) as e:
         errors.append(f'원본 교차검증 오류: {e}')
-    return report('원본 데이터 교차검증', errors)
+    return report('원본 데이터 교차검증', errors, collected)
 
 
-def validate_rag_evidence():
+def validate_rag_evidence(data=None, collected=None):
     errors = []
     try:
-        d = read_json(ARTICLE_PATH)
+        d = read_json(ARTICLE_PATH) if data is None else data
         a = d['article']
         ids = d.get('evidence_ids', [])
         docs = {x['document_id']: x for x in read_json(DATA_DIR / 'policy_documents.json')}
@@ -165,7 +170,7 @@ def validate_rag_evidence():
                     errors.append(f'{eid}: 기사 내 후보·공약 연결 불일치')
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         errors.append(f'RAG 검증 오류: {e}')
-    return report('RAG 근거 검증', errors)
+    return report('RAG 근거 검증', errors, collected)
 
 
 def run_one(path):

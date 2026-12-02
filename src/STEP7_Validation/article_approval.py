@@ -2,6 +2,7 @@
 import json
 import sys
 import hashlib
+import re
 from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -11,9 +12,6 @@ from article_validator import (
     validate_against_source,
     validate_rag_evidence,
 )
-
-import article_validator
-
 
 # 프로젝트 경로
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,22 +47,35 @@ def main():
     if len(sys.argv) > 1:
         article_path = Path(sys.argv[1]).resolve()
 
+    if re.fullmatch(r"ai_article_step_(0[1-9]|10)_[0-9a-f]{32}", article_path.stem):
+        if article_path.parent != (ROOT / "rag" / "agent_articles").resolve():
+            print("[BLOCKED] 뉴스룸 기사 저장 경로를 확인하세요.")
+            return
+        sys.path.insert(0, str(ROOT / "agent"))
+        from human_review import review_article
+
+        review_article(article_path)
+        return
+
     if not article_path.is_file():
         print("[ERROR] 기사 파일을 찾을 수 없습니다.")
         return
 
     # 기사 읽기
     try:
-        with open(article_path, "r", encoding="utf-8-sig") as f:
-            article_data = json.load(f)
+        reviewed_bytes = article_path.read_bytes()
+        article_data = json.loads(reviewed_bytes.decode("utf-8-sig"))
     except (OSError, ValueError) as e:
         print("[ERROR] 기사 읽기 실패:", e)
         return
 
-    # 검사 대상 파일을 검증기에 전달
-    article_validator.ARTICLE_PATH = article_path
+    if not isinstance(article_data, dict) or not isinstance(article_data.get("article"), str):
+        print("[ERROR] 기사 본문을 읽을 수 없습니다.")
+        return
+    print(article_data["article"])
 
     print("\n===== STEP 7 기사 승인 관리 =====")
+    errors = []
 
     # 기존 두 가지 검증 실행
     # 오류가 발생하면 검증 실패로 처리
@@ -73,17 +84,17 @@ def main():
     rag_pass = False
 
     try:
-        basic_pass = validate_article()
+        basic_pass = validate_article(article_data, article_path, errors)
     except Exception as e:
         print("[FAIL] 기본 검증 실행 오류:", e)
 
     try:
-        source_pass = validate_against_source()
+        source_pass = validate_against_source(article_data, errors)
     except Exception as e:
         print("[FAIL] 원본 교차검증 실행 오류:", e)
 
     try:
-        rag_pass = validate_rag_evidence()
+        rag_pass = validate_rag_evidence(article_data, errors)
     except Exception as e:
         print("[FAIL] RAG 근거 검증 실행 오류:", e)
 
@@ -134,7 +145,7 @@ def main():
                 "reason": "자동 검증 실패로 승인 차단",
                 "timestamp": current_time(),
                 "validation_errors": list(
-    dict.fromkeys(article_validator.VALIDATION_ERRORS)
+    dict.fromkeys(errors)
 ),
             }
 
@@ -179,9 +190,10 @@ def main():
 
     # 기사 원본의 SHA-256 해시값
     # 승인 기록과 기사 내용을 연결
-    article_hash = hashlib.sha256(
-        article_path.read_bytes()
-    ).hexdigest()
+    if article_path.read_bytes() != reviewed_bytes:
+        print("[BLOCKED] 기사 원문이 변경되었습니다. 다시 검토하세요.")
+        return
+    article_hash = hashlib.sha256(reviewed_bytes).hexdigest()
 
     record = {
         "article_file": article_path.name,
@@ -196,7 +208,7 @@ def main():
         "reason": reason,
         "timestamp": current_time(),
         "validation_errors": list(
-    dict.fromkeys(article_validator.VALIDATION_ERRORS)
+            dict.fromkeys(errors)
 ),
     }
 

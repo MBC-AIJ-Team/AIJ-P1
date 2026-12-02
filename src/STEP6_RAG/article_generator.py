@@ -17,7 +17,9 @@ SUMMARY_PATH = (
 def generate_article(step_number=10):
     """개표 데이터와 RAG 근거로 기사 초안을 생성한다."""
 
-    with open(SUMMARY_PATH, "r", encoding="utf-8") as file:
+    if type(step_number) is not int or not 1 <= step_number <= 10:
+        raise ValueError("개표 단계는 1~10 정수입니다.")
+    with open(SUMMARY_PATH, "r", encoding="utf-8-sig") as file:
         election = json.load(file)
 
     steps = election["steps"]
@@ -62,7 +64,9 @@ def generate_article(step_number=10):
         doc = matches[0]
 
         # 다른 후보 문서가 검색되었는지 확인
-        if candidate["name"] not in doc["text"]:
+        if (doc["candidate_id"] != candidate["candidate_id"]
+                or doc["source_id"] != election["source_id"]
+                or candidate["name"] not in doc["text"]):
             raise ValueError(
                 f"{candidate['name']} 근거 문서가 일치하지 않습니다."
             )

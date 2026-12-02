@@ -1,5 +1,15 @@
 
-from fastapi import FastAPI
+import asyncio
+import hashlib
+import json
+import sys
+from contextlib import suppress
+from pathlib import Path
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 # FastAPI 웹 서버 생성
 app = FastAPI(
@@ -20,9 +30,6 @@ def home():
     }
 
 
-from pathlib import Path
-import pandas as pd
-
 # STEP 2 데이터 파일 위치
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_FILE = BASE_DIR / "data" / "STEP2_Data" / "election_results.csv"
@@ -41,8 +48,6 @@ def get_election_results():
     }
 
 
-from fastapi.responses import HTMLResponse
-
 # HTML 대시보드 화면
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard():
@@ -51,8 +56,6 @@ def dashboard():
     return HTMLResponse(
         content=html_file.read_text(encoding="utf-8")
     )
-
-from fastapi.staticfiles import StaticFiles
 
 # CSS, JavaScript 등 정적 파일 연결
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -68,36 +71,11 @@ app.mount(
 # STEP 5 - WebSocket 연결 기능
 # ============================================
 
-import sys
-
-from fastapi import WebSocket, WebSocketDisconnect
-
 # STEP5_WebSocket 폴더의 모듈을 불러오기 위한 경로 설정
 sys.path.insert(0, str(BASE_DIR))
 
+from STEP5_WebSocket.election_stream import get_step_data
 from STEP5_WebSocket.websocket_manager import manager
-
-
-
-# STEP 5-13: 실제 개표 데이터 전송
-from STEP5_WebSocket.election_stream import get_step_data
-
-
-
-# STEP 5-15: 10단계 자동 개표 데이터 전송
-
-import asyncio
-
-from STEP5_WebSocket.election_stream import get_step_data
-
-
-
-# STEP 5-17: WebSocket 재생 제어 기능
-
-import asyncio
-from contextlib import suppress
-
-from STEP5_WebSocket.election_stream import get_step_data
 
 
 @app.websocket("/ws")
@@ -222,11 +200,6 @@ async def websocket_endpoint(websocket: WebSocket):
 # ============================================
 # STEP 6 - RAG 기반 AI 기사 조회 API
 # ============================================
-
-
-import json
-import hashlib
-from fastapi import HTTPException
 
 
 # AI 기사 및 승인 기사 저장 경로

@@ -41,7 +41,7 @@ def show_help():
 def main():
 
     print("=" * 60)
-    print("HANBIT AI News Agent v0.3")
+    print("HANBIT AI News Agent v1.0")
     print("교육용 가상 선거 AI 에이전트")
     print("=" * 60)
 

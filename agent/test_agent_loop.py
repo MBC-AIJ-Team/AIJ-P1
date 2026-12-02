@@ -2,10 +2,11 @@
 import json
 import unittest
 
+from functools import wraps
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from agent import run_agent
+from agent import VerifiedArticle, run_agent
 from config import MAX_ITERATIONS
 
 
@@ -43,6 +44,16 @@ def make_response(
     )
 
 
+def patch_create(test):
+    @wraps(test)
+    def run(*args):
+        client = Mock()
+        with patch("agent.get_client", return_value=client):
+            return test(*args, client.responses.create)
+
+    return run
+
+
 class TestAgentLoop(unittest.TestCase):
 
     # TEST 1: 빈 질문 처리
@@ -59,7 +70,7 @@ class TestAgentLoop(unittest.TestCase):
 
 
     # TEST 2: 도구 없이 정상 답변
-    @patch("agent.client.responses.create")
+    @patch_create
     def test_02_direct_answer(self, mock_create):
 
         print("\n[TEST 2] 도구 없는 정상 답변")
@@ -82,8 +93,8 @@ class TestAgentLoop(unittest.TestCase):
 
 
     # TEST 3: 도구 실행 후 정상 종료
+    @patch_create
     @patch("agent.execute_tool")
-    @patch("agent.client.responses.create")
     def test_03_tool_and_answer(
         self,
         mock_create,
@@ -127,8 +138,8 @@ class TestAgentLoop(unittest.TestCase):
 
 
     # TEST 4: 최대 반복 횟수 제한
+    @patch_create
     @patch("agent.execute_tool")
-    @patch("agent.client.responses.create")
     def test_04_max_iterations(
         self,
         mock_create,
@@ -165,8 +176,8 @@ class TestAgentLoop(unittest.TestCase):
 
 
     # TEST 5: 도구 실행 오류 처리
+    @patch_create
     @patch("agent.execute_tool")
-    @patch("agent.client.responses.create")
     def test_05_tool_error(
         self,
         mock_create,
@@ -219,7 +230,7 @@ class TestAgentLoop(unittest.TestCase):
 
 
     # TEST 6: 미완료 AI 응답 처리
-    @patch("agent.client.responses.create")
+    @patch_create
     def test_06_incomplete_response(
         self,
         mock_create
@@ -237,6 +248,33 @@ class TestAgentLoop(unittest.TestCase):
             "완료되지 않았습니다",
             result
         )
+
+    @patch_create
+    @patch("agent.execute_tool")
+    def test_verified_article_ends_loop_and_combines_usage(self, create, tool):
+        create.return_value = make_response(tool_name="generate_news_article", arguments={"step": 5})
+        create.return_value.usage.input_tokens = 70
+        create.return_value.usage.output_tokens = 30
+        tool.return_value = {
+            "status": "review_required", "article": "[가상 선거] 검증된 원문\n\n본문\n",
+            "generation": {"article_id": "test", "usage": {
+                "api_calls": 1, "input_tokens": 150, "output_tokens": 50, "total_tokens": 200,
+            }},
+        }
+        usage = {}
+        answer = run_agent("5단계 기사", usage=usage)
+        self.assertIsInstance(answer, VerifiedArticle)
+        self.assertEqual(answer, tool.return_value["article"])
+        self.assertEqual(usage, dict(api_calls=2, tool_calls=1, input_tokens=220, output_tokens=80, total_tokens=300))
+        create.assert_called_once()
+
+    @patch_create
+    def test_request_error_counts_attempt_with_unknown_usage(self, create):
+        create.side_effect = TimeoutError
+        usage = {}
+        self.assertIn("요청에 실패", run_agent("5단계 상황", usage=usage))
+        self.assertEqual(usage["api_calls"], 1)
+        self.assertIsNone(usage["total_tokens"])
 
 
 if __name__ == "__main__":

@@ -9,13 +9,8 @@ from tools import (
 )
 
 
-from news_tools import (
-    generate_news_article,
-    validate_news_article
-)
-
-
-# 실행 가능한 도구 목록
+from news_tools import validate_news_article
+from newsroom import run_newsroom
 
 # 실행 가능한 도구 목록
 TOOL_REGISTRY = {
@@ -26,7 +21,7 @@ TOOL_REGISTRY = {
     "search_policy_documents": search_policy_documents,
 
     # 뉴스 기사 생성 및 검증 도구
-    "generate_news_article": generate_news_article,
+    "generate_news_article": run_newsroom,
     "validate_news_article": validate_news_article
 
 }
@@ -60,7 +55,8 @@ def execute_tool(tool_name: str, arguments: dict):
         return {
             "status": "error",
             "tool_name": tool_name,
-            "message": str(error)
+            "message": "도구 요청을 처리할 수 없습니다.",
+            "error_type": type(error).__name__
         }
 
 

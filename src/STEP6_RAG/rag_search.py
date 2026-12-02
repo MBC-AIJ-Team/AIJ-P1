@@ -61,6 +61,7 @@ def search_documents(query, top_k=3):
                 "title": document["title"],
                 "text": document["text"],
                 "source_id": document["source_id"],
+                "candidate_id": document.get("candidate_id"),
                 "citation_label": document["citation_label"],
                 "score": score,
             })
