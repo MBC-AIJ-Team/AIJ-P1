@@ -5,8 +5,10 @@ import sys
 from pathlib import Path
 from datetime import datetime
 from uuid import uuid4
+from threading import RLock
 
-from matplotlib.pyplot import step
+VALIDATION_LOCK = RLock()
+
 
 # 기존 에이전트 개표 조회 도구
 from tools import get_election_results
@@ -34,15 +36,14 @@ AGENT_ARTICLE_DIR = (
 # 에이전트 전용 AI 기사 생성 함수
 # ==================================================
 
-def generate_agent_article(step: int):
+def generate_agent_article(step: int, source_article=None):
     """개선된 프롬프트를 사용하여 AI 기사를 생성한다."""
 
     # 기존 규칙 기반 기사 생성기 재사용
     from article_generator import generate_article
 
-    source_article = generate_article(
-        step_number=step
-    )
+    if source_article is None:
+        source_article = generate_article(step_number=step)
 
     # AI에 전달할 원본 자료
     user_input = f"""
@@ -106,7 +107,8 @@ def generate_agent_article(step: int):
         "is_synthetic": True,
         "generation_method": "openai_llm_agent",
         "model": response.model,
-        "prompt_version": "v0.3"
+        "prompt_version": "v0.3",
+        "usage_tokens": getattr(response.usage, "total_tokens", None)
     }
 
 
@@ -116,7 +118,7 @@ def generate_agent_article(step: int):
 # Tool 04. AI 뉴스 기사 생성
 # ==================================================
 
-def generate_news_article(step: int):
+def generate_news_article(step: int, research=None):
     """기존 기사 생성 기능을 활용하여 뉴스 초안을 작성한다."""
 
     # 개표 단계 검증
@@ -130,11 +132,12 @@ def generate_news_article(step: int):
     try:
 
         # 기존 개표 데이터 조회
-        election_data = get_election_results(step)
+        election_data = research["election"] if research is not None else get_election_results(step)
 
         # 개선된 에이전트 전용 AI 기사 생성
         article_data = generate_agent_article(
-            step=step
+            step=step,
+            source_article=research["source"] if research is not None else None
         )
 
         # 기사와 개표 데이터의 일치 여부 확인
@@ -186,7 +189,7 @@ def generate_news_article(step: int):
             "HANBIT AI News Agent"
         )
 
-        article_data["agent_version"] = "v0.3"
+        article_data["agent_version"] = "v1.0" if research is not None else "v0.3"
 
         article_data["created_at"] = (
             datetime.now().astimezone().isoformat(
@@ -236,6 +239,7 @@ def generate_news_article(step: int):
             "step": step,
             "timestamp": article_data["timestamp"],
             "article": article_data["article"],
+            "usage_tokens": article_data.get("usage_tokens"),
             "source_id": article_data["source_id"],
             "evidence_ids": article_data["evidence_ids"],
             "data_row_ids": article_data["data_row_ids"],
@@ -268,6 +272,11 @@ def generate_news_article(step: int):
 def validate_news_article(article_id: str):
     """기존 기사 검증기를 활용하여 기사 초안을 검사한다."""
 
+    with VALIDATION_LOCK:
+        return _validate_news_article(article_id)
+
+
+def _validate_news_article(article_id: str):
     import re
     import hashlib
 
