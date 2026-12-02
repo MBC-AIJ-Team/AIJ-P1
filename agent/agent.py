@@ -35,7 +35,6 @@ def run_agent(question: str):
     # 토큰 및 도구 호출 횟수 기록
     total_tokens = 0
     total_tool_calls = 0
-    article_run = None
 
     # Agent Loop
     for iteration in range(1, MAX_ITERATIONS + 1):
@@ -55,7 +54,8 @@ def run_agent(question: str):
             tools=TOOLS,
             tool_choice="auto",
             parallel_tool_calls=False,
-            max_output_tokens=2000
+            max_output_tokens=2000,
+            store=False
         )
 
         # 토큰 사용량 누적
@@ -118,12 +118,13 @@ def run_agent(question: str):
                 print(f"[Input] {arguments}")
 
                 if call.name == 'generate_news_article':
-                    article_run = run_newsroom(arguments['step'])
-                    result = article_run
+                    result = run_newsroom(arguments['step'])
                     # Never let a second LLM rewrite the verified article.
                     validation = result.get('validation', {})
                     draft = result.get('generation', {})
                     print('[Newsroom]', result['status'])
+                    nested_tokens = draft.get('usage_tokens')
+                    print(f'[Agent] routing tokens: {total_tokens:,}; writer tokens: {nested_tokens if nested_tokens is not None else "unknown"}')
                     if result['status'] == 'review_required':
                         return result['article'] + '\n\n자동 검증: PASS / 사람 검토 필요\n기사 ID: ' + draft['article_id'] + '\n저장 경로: ' + draft['file_path']
                     return '기사 검증 또는 생성 실패. 승인 보류.\n' + json.dumps({'article_id': draft.get('article_id'), 'validation': validation, 'error_type': result.get('error_type')}, ensure_ascii=False)
