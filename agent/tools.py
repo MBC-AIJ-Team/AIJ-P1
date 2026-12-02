@@ -31,7 +31,7 @@ def get_election_results(step: int):
     """특정 개표 단계의 후보별 득표 현황을 조회한다."""
 
     # 개표 단계 확인
-    if not 1 <= step <= 10:
+    if type(step) is not int or not 1 <= step <= 10:
         return {
             "error": "개표 단계는 1부터 10까지 입력하세요."
         }
@@ -90,6 +90,9 @@ def get_election_results(step: int):
 def get_candidate_info(candidate_name: str = ""):
     """특정 후보 또는 전체 후보의 정보를 조회한다."""
 
+    if not isinstance(candidate_name, str):
+        return {"status": "invalid_input", "message": "후보 이름 또는 ID는 문자열이어야 합니다."}
+
     # 후보자 데이터 파일 경로
     data_file = (
         BASE_DIR / "data" / "STEP2_Data" / "candidates.csv"
@@ -132,6 +135,8 @@ def get_candidate_info(candidate_name: str = ""):
 def search_policy_documents(query: str, top_k: int = 3):
     """후보자 공약 및 선거 관련 근거 문서를 검색한다."""
 
+    if not isinstance(query, str):
+        return {"status": "invalid_input", "message": "검색어는 문자열이어야 합니다."}
     query = query.strip()
 
     if not query:
@@ -140,7 +145,7 @@ def search_policy_documents(query: str, top_k: int = 3):
             "message": "검색어를 입력하세요."
         }
 
-    if not 1 <= top_k <= 5:
+    if type(top_k) is not int or not 1 <= top_k <= 5:
         return {
             "status": "invalid_input",
             "message": "검색 문서 수는 1~5개로 입력하세요."

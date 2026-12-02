@@ -2,45 +2,22 @@
 import json
 import sys
 
-from pathlib import Path
 from datetime import datetime
 from uuid import uuid4
-from threading import RLock
 
-VALIDATION_LOCK = RLock()
-
-
-# 기존 에이전트 개표 조회 도구
+from article_storage import AGENT_ARTICLE_DIR, article_path, publish_json, read_article
 from tools import get_election_results
-from config import get_client, MODEL_NAME
+from config import BASE_DIR, get_client, MODEL_NAME
 from news_prompts import ARTICLE_SYSTEM_PROMPT
-
-# 프로젝트 최상위 경로
-BASE_DIR = Path(__file__).resolve().parents[1]
-
-
-# 기존 RAG 코드 경로
-RAG_DIR = BASE_DIR / "src" / "STEP6_RAG"
-
-if str(RAG_DIR) not in sys.path:
-    sys.path.insert(0, str(RAG_DIR))
-
-
-# 에이전트 전용 기사 저장 경로
-AGENT_ARTICLE_DIR = (
-    BASE_DIR / "rag" / "agent_articles"
-)
+from article_generator import generate_article
 
 
 # ==================================================
 # 에이전트 전용 AI 기사 생성 함수
 # ==================================================
 
-def generate_agent_article(step: int, source_article=None):
+def generate_agent_article(step: int, source_article=None, usage=None):
     """개선된 프롬프트를 사용하여 AI 기사를 생성한다."""
-
-    # 기존 규칙 기반 기사 생성기 재사용
-    from article_generator import generate_article
 
     if source_article is None:
         source_article = generate_article(step_number=step)
@@ -72,6 +49,9 @@ def generate_agent_article(step: int, source_article=None):
     client = get_client()
 
     # 개선된 기사 작성 지시문 적용
+    if usage is None:
+        usage = {"api_calls": 0}
+    usage["api_calls"] += 1
     response = client.responses.create(
         model=MODEL_NAME,
         instructions=ARTICLE_SYSTEM_PROMPT,
@@ -79,6 +59,8 @@ def generate_agent_article(step: int, source_article=None):
         max_output_tokens=2000,
         store=False
     )
+    for field in ("input_tokens", "output_tokens", "total_tokens"):
+        usage[field] = getattr(getattr(response, "usage", None), field, None)
 
     # AI 응답 완료 여부 확인
     if response.status != "completed":
@@ -108,7 +90,7 @@ def generate_agent_article(step: int, source_article=None):
         "generation_method": "openai_llm_agent",
         "model": response.model,
         "prompt_version": "v0.3",
-        "usage_tokens": getattr(response.usage, "total_tokens", None)
+        "usage_tokens": usage["total_tokens"]
     }
 
 
@@ -129,6 +111,7 @@ def generate_news_article(step: int, research=None):
             "message": "개표 단계는 1~10 사이의 정수여야 합니다."
         }
 
+    usage = {"api_calls": 0}
     try:
 
         # 기존 개표 데이터 조회
@@ -137,7 +120,8 @@ def generate_news_article(step: int, research=None):
         # 개선된 에이전트 전용 AI 기사 생성
         article_data = generate_agent_article(
             step=step,
-            source_article=research["source"] if research is not None else None
+            source_article=research["source"] if research is not None else None,
+            usage=usage,
         )
 
         # 기사와 개표 데이터의 일치 여부 확인
@@ -205,31 +189,8 @@ def generate_news_article(step: int, research=None):
 
         article_data["article_id"] = article_id
 
-        # 기사 저장 폴더 생성
-        AGENT_ARTICLE_DIR.mkdir(
-            parents=True,
-            exist_ok=True
-        )
-
-        # 기사 저장 파일명
-        output_path = (
-            AGENT_ARTICLE_DIR
-            / f"{article_id}.json"
-        )
-
-        # 기존 기사 덮어쓰기 방지
-        with open(
-            output_path,
-            "x",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                article_data,
-                file,
-                ensure_ascii=False,
-                indent=2
-            )
+        output_path = AGENT_ARTICLE_DIR / f"{article_id}.json"
+        publish_json(output_path, article_data)
 
         # 에이전트에 전달할 실행 결과
         return {
@@ -240,14 +201,14 @@ def generate_news_article(step: int, research=None):
             "timestamp": article_data["timestamp"],
             "article": article_data["article"],
             "usage_tokens": article_data.get("usage_tokens"),
+            "usage": usage,
             "source_id": article_data["source_id"],
             "evidence_ids": article_data["evidence_ids"],
             "data_row_ids": article_data["data_row_ids"],
             "article_status": "검토 필요",
             "validation_status": "미검증",
-            "file_path": str(
-                output_path.relative_to(BASE_DIR)
-            ),
+            "file_path": str(output_path.relative_to(BASE_DIR))
+                         if output_path.is_relative_to(BASE_DIR) else str(output_path),
             "message": (
                 "기사 초안 생성 완료. "
                 "자동 검증 및 사람 승인이 필요합니다."
@@ -260,6 +221,7 @@ def generate_news_article(step: int, research=None):
             "status": "error",
             "step": step,
             "error_type": type(error).__name__,
+            "usage": usage,
             "message": "기사 생성 또는 저장에 실패했습니다."
         }
 
@@ -270,170 +232,47 @@ def generate_news_article(step: int, research=None):
 # ==================================================
 
 def validate_news_article(article_id: str):
-    """기존 기사 검증기를 활용하여 기사 초안을 검사한다."""
-
-    with VALIDATION_LOCK:
-        return _validate_news_article(article_id)
-
-
-def _validate_news_article(article_id: str):
-    import re
-    import hashlib
-
-    # 기사 ID 형식 검증
-    if not isinstance(article_id, str):
-
-        return {
-            "status": "invalid_input",
-            "message": "기사 ID는 문자열이어야 합니다."
-        }
-
-    if not re.fullmatch(
-        r"ai_article_step_(0[1-9]|10)_[0-9a-f]{32}",
-        article_id
-    ):
-
-        return {
-            "status": "invalid_input",
-            "message": "올바르지 않은 기사 ID 형식입니다."
-        }
-
-    # 기사 파일 경로
-    article_path = (
-        AGENT_ARTICLE_DIR / f"{article_id}.json"
-    ).resolve()
-
-    # 허용된 기사 저장 폴더 확인
-    if article_path.parent != AGENT_ARTICLE_DIR.resolve():
-
-        return {
-            "status": "error",
-            "message": "허용되지 않은 기사 경로입니다."
-        }
-
-    # 기사 존재 여부 확인
-    if not article_path.is_file():
-
-        return {
-            "status": "not_found",
-            "article_id": article_id,
-            "message": "해당 기사 파일을 찾을 수 없습니다."
-        }
+    """Run all checks on a single snapshot and return its SHA-256 digest."""
+    try:
+        path = article_path(article_id, AGENT_ARTICLE_DIR)
+    except (OSError, ValueError) as exc:
+        return {"status": "invalid_input", "message": str(exc)}
 
     try:
-
-        # 기존 검증 코드 경로
-        validation_dir = (
-            BASE_DIR / "src" / "STEP7_Validation"
-        )
-
-        if str(validation_dir) not in sys.path:
-            sys.path.insert(0, str(validation_dir))
-
+        validation_dir = str(BASE_DIR / "src" / "STEP7_Validation")
+        if validation_dir not in sys.path:
+            sys.path.insert(0, validation_dir)
         import article_validator as validator
 
-        # 기사 정보 읽기
-        article_data = json.loads(
-            article_path.read_text(
-                encoding="utf-8-sig"
-            )
-        )
-
-        # 검증 대상 기사 해시 생성
-        article_hash = hashlib.sha256(
-            article_path.read_bytes()
-        ).hexdigest()
-
-        # 기존 검증 대상 경로 보관
-        previous_path = validator.ARTICLE_PATH
-
-        try:
-
-            # 검증 대상 변경
-            validator.ARTICLE_PATH = article_path
-
-            validator.VALIDATION_ERRORS.clear()
-
-            # 1. 기사 기본 검증
-            basic_pass = validator.validate_article()
-
-            # 2. 원본 데이터 교차검증
-            source_pass = (
-                validator.validate_against_source()
-            )
-
-            # 3. RAG 근거 검증
-            rag_pass = validator.validate_rag_evidence()
-
-            # 오류 목록 확보
-            errors = list(dict.fromkeys(
-                validator.VALIDATION_ERRORS
-            ))
-
-        finally:
-
-            # 기존 검증 대상 복원
-            validator.ARTICLE_PATH = previous_path
-
-        # 검증 중 기사 변경 여부 확인
-        current_hash = hashlib.sha256(
-            article_path.read_bytes()
-        ).hexdigest()
-
-        if current_hash != article_hash:
-
-            return {
-                "status": "error",
-                "article_id": article_id,
-                "message": "검증 중 기사 내용이 변경되었습니다."
-            }
-
-        # 최종 검증 결과
-        verified = all([
-            basic_pass,
-            source_pass,
-            rag_pass
-        ])
-
-        # 검증 결과 반환
+        article, digest = read_article(path)
+        errors = []
+        basic = validator.validate_article(article, path, errors)
+        source = validator.validate_against_source(article, errors)
+        rag = validator.validate_rag_evidence(article, errors)
+        read_article(path, digest)
         return {
             "status": "success",
             "mode": "교육용 가상 선거",
             "article_id": article_id,
-            "step": article_data["step"],
-            "article_hash": article_hash,
-            "basic_validation": basic_pass,
-            "source_validation": source_pass,
-            "rag_validation": rag_pass,
-            "validation_status": (
-                "PASS" if verified else "FAIL"
-            ),
-            "validation_errors": errors,
-            "article_status": article_data["status"],
+            "step": article.get("step"),
+            "article_hash": digest,
+            "basic_validation": basic,
+            "source_validation": source,
+            "rag_validation": rag,
+            "validation_status": "PASS" if basic and source and rag else "FAIL",
+            "validation_errors": list(dict.fromkeys(errors)),
+            "article_status": article.get("status", "검토 필요"),
             "human_review_required": True,
-            "file_path": str(
-                article_path.relative_to(BASE_DIR)
-            ),
-            "message": (
-                "자동 검증 통과. 사람 검토가 필요합니다."
-                if verified else
-                "자동 검증 실패. 기사 수정이 필요합니다."
-            )
+            "file_path": str(path.relative_to(BASE_DIR)) if path.is_relative_to(BASE_DIR) else str(path),
+            "message": "자동 검증 통과. 사람 검토가 필요합니다." if basic and source and rag
+                       else "자동 검증 실패. 기사 수정이 필요합니다.",
         }
-
-    except Exception as error:
-
-        return {
-            "status": "error",
-            "article_id": article_id,
-            "error_type": type(error).__name__,
-            "message": "기사 검증 실행 중 오류가 발생했습니다."
-        }
-
-
-# ==================================================
-# 기사 생성 도구 실행 테스트
-# ==================================================
+    except FileNotFoundError:
+        return {"status": "not_found", "article_id": article_id,
+                "message": "해당 기사 또는 검증 자료를 찾을 수 없습니다."}
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return {"status": "error", "article_id": article_id, "error_type": type(exc).__name__,
+                "message": "기사 원문 또는 검증 자료를 확인할 수 없습니다."}
 
 if __name__ == "__main__":
 

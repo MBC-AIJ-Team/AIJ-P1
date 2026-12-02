@@ -13,11 +13,12 @@ class NewsroomTests(unittest.TestCase):
             basic_validation=True, source_validation=True, rag_validation=True, article_hash="hash")
         self.supervisor = SupervisorAgent(self.research, self.writer, self.check)
 
-    @patch("newsroom.read_verified_original", return_value={"article": "exact original"})
+    @patch("newsroom.read_verified_original", return_value={"article": "exact original", "step": 5})
     def test_pass_exact_original(self, read):
         result = self.supervisor.run(5)
         self.assertEqual(result["status"], "review_required")
         self.assertEqual(result["article"], "exact original")
+        self.assertNotIn("article", result["generation"])
         self.check.run.assert_called_once_with("draft")
         read.assert_called_once_with("draft", "hash")
         self.assertTrue(result["human_review_required"])
@@ -27,6 +28,7 @@ class NewsroomTests(unittest.TestCase):
         result = self.supervisor.run(5)
         self.assertEqual(result["status"], "blocked")
         self.assertNotIn("article", result)
+        self.assertNotIn("article", result["generation"])
 
     def test_wrong_id_blocks(self):
         self.check.run.return_value["article_id"] = "other"

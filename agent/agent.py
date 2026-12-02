@@ -1,158 +1,84 @@
+"""Responses API tool loop for newsroom questions."""
 
 import json
 
-from config import (
-    get_client,
-    MODEL_NAME,
-    MAX_ITERATIONS
-)
-
+from config import MAX_ITERATIONS, MODEL_NAME, get_client
 from prompts import SYSTEM_PROMPT
-from tool_schema import TOOLS
 from tool_executor import execute_tool
-from newsroom import run_newsroom
+from tool_schema import TOOLS
 
 
-# OpenAI 클라이언트 생성
-client = get_client()
+def add_usage(metrics, usage):
+    for token_type in ("input_tokens", "output_tokens", "total_tokens"):
+        value = usage.get(token_type)
+        if value is None or metrics[token_type] is None:
+            metrics[token_type] = None
+        else:
+            metrics[token_type] += value
 
 
-def run_agent(question: str):
-    """도구 선택과 실행을 반복하는 AI 에이전트."""
+def run_agent(question: str, *, usage=None):
+    """Return the answer and optionally report SDK calls and token usage."""
+    metrics = usage if usage is not None else {}
+    metrics.update(api_calls=0, tool_calls=0, input_tokens=0, output_tokens=0, total_tokens=0)
 
-    # 빈 질문 확인
-    if not question.strip():
+    def finish(answer):
+        tokens = metrics["total_tokens"]
+        print(f"[Agent] API 호출 {metrics['api_calls']}회 · 도구 호출 {metrics['tool_calls']}회"
+              f" · 토큰 {f'{tokens:,}' if tokens is not None else '미집계'}")
+        return answer
+
+    if not isinstance(question, str) or not question.strip():
         return "질문을 입력해 주세요."
 
-    # 질문 및 실행 기록
-    messages = [
-        {
-            "role": "user",
-            "content": question
-        }
-    ]
+    messages = [{"role": "user", "content": question}]
+    try:
+        client = get_client()
+    except ValueError:
+        return finish("AI 연결 설정을 확인해 주세요.")
 
-    # 토큰 및 도구 호출 횟수 기록
-    total_tokens = 0
-    total_tool_calls = 0
-
-    # Agent Loop
     for iteration in range(1, MAX_ITERATIONS + 1):
-
-        print(
-            f"\n[Agent Loop] "
-            f"{iteration}/{MAX_ITERATIONS}"
-        )
-
-        print("[Agent] 질문 및 실행 결과 분석 중...")
-
-        # LLM 호출
-        response = client.responses.create(
-            model=MODEL_NAME,
-            instructions=SYSTEM_PROMPT,
-            input=messages,
-            tools=TOOLS,
-            tool_choice="auto",
-            parallel_tool_calls=False,
-            max_output_tokens=2000,
-            store=False
-        )
-
-        # 토큰 사용량 누적
-        if response.usage:
-            total_tokens += (
-                response.usage.total_tokens
+        metrics["api_calls"] += 1
+        try:
+            response = client.responses.create(
+                model=MODEL_NAME, instructions=SYSTEM_PROMPT, input=messages, tools=TOOLS,
+                tool_choice="auto", parallel_tool_calls=False, max_output_tokens=2000, store=False
             )
+        except Exception:
+            add_usage(metrics, {})
+            return finish("AI 요청에 실패했습니다. 연결 및 모델 설정을 확인해 주세요.")
 
-        # 응답 상태 확인
+        add_usage(metrics, {name: getattr(getattr(response, "usage", None), name, None)
+                            for name in ("input_tokens", "output_tokens", "total_tokens")})
         if response.status != "completed":
-            return "AI 응답이 완료되지 않았습니다."
+            return finish("AI 응답이 완료되지 않았습니다.")
 
-        # AI의 응답 기록
         messages.extend(response.output)
-
-        # 함수 호출 요청 추출
-        function_calls = [
-            item for item in response.output
-            if item.type == "function_call"
-        ]
-
-        # 추가 도구 호출이 없으면 답변 후 종료
-        if not function_calls:
-
-            print("\n[Agent] 추가 도구 호출 없음")
-            print("[Agent] 답변 생성 단계 종료")
-
-            print(f"[Agent] LLM 호출 횟수: {iteration}")
-            print(f"[Agent] 도구 호출 횟수: {total_tool_calls}")
-            print(f"[Agent] 사용 토큰: {total_tokens:,}")
-
-            return (
-                response.output_text
-                or "답변을 생성하지 못했습니다."
-            )
-
-        # 마지막 반복에서도 도구를 요청하면 보류
+        calls = [item for item in response.output if item.type == "function_call"]
+        if not calls:
+            return finish(response.output_text or "답변을 생성하지 못했습니다.")
         if iteration == MAX_ITERATIONS:
+            return finish("최대 반복 횟수에 도달했습니다. 충분한 근거를 확인하지 못해 답변을 보류합니다.")
 
-            print("[Agent] 최대 반복 횟수 도달")
-            print(f"[Agent] 사용 토큰: {total_tokens:,}")
-
-            return (
-                "최대 반복 횟수에 도달했습니다. "
-                "충분한 근거를 확인하지 못했으므로 "
-                "답변을 보류합니다."
-            )
-
-        # AI가 선택한 도구 실행
-        for call in function_calls:
-
-            total_tool_calls += 1
-
-            print(f"\n[Tool] {call.name}")
-
+        for call in calls:
+            metrics["tool_calls"] += 1
             try:
-
                 arguments = json.loads(call.arguments)
-
-                print(f"[Input] {arguments}")
-
-                if call.name == 'generate_news_article':
-                    result = run_newsroom(arguments['step'])
-                    # Never let a second LLM rewrite the verified article.
-                    validation = result.get('validation', {})
-                    draft = result.get('generation', {})
-                    print('[Newsroom]', result['status'])
-                    nested_tokens = draft.get('usage_tokens')
-                    print(f'[Agent] routing tokens: {total_tokens:,}; writer tokens: {nested_tokens if nested_tokens is not None else "unknown"}')
-                    if result['status'] == 'review_required':
-                        return result['article'] + '\n\n자동 검증: PASS / 사람 검토 필요\n기사 ID: ' + draft['article_id'] + '\n저장 경로: ' + draft['file_path']
-                    return '기사 검증 또는 생성 실패. 승인 보류.\n' + json.dumps({'article_id': draft.get('article_id'), 'validation': validation, 'error_type': result.get('error_type')}, ensure_ascii=False)
                 result = execute_tool(call.name, arguments)
-
             except Exception:
+                result = {"status": "error", "message": "도구 호출 처리 실패"}
 
-                result = {
-                    "status": "error",
-                    "message": "도구 호출 처리 실패"
-                }
+            if call.name == "generate_news_article":
+                writer_usage = result.get("generation", {}).get("usage", {})
+                metrics["api_calls"] += writer_usage.get("api_calls", 0)
+                if writer_usage.get("api_calls"):
+                    add_usage(metrics, writer_usage)
+                if result["status"] == "review_required":
+                    print(f"[Newsroom] 자동 검증 PASS · 사람 검토 필요 · {result['generation']['article_id']}")
+                    return finish(result["article"])
+                return finish("기사 생성 또는 자동 검증에 실패했습니다. 기사 검토에서 상태를 확인하세요.")
 
-            print(
-                "[Result] "
-                + result.get(
-                    "status",
-                    "결과 반환 완료"
-                )
-            )
-
-            # 실행 결과를 LLM에 전달할 기록에 추가
             messages.append({
-                "type": "function_call_output",
-                "call_id": call.call_id,
-                "output": json.dumps(
-                    result,
-                    ensure_ascii=False
-                )
+                "type": "function_call_output", "call_id": call.call_id,
+                "output": json.dumps(result, ensure_ascii=False),
             })
-
-    return "에이전트 실행이 종료되었습니다."

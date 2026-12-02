@@ -2,6 +2,16 @@
 
 **2026 한빛시 시장 선거 — AI 가상 개표 특집**
 
+## HANBIT AI NEWSROOM v1.0 출시 후보
+
+가상 선거 개표 데이터와 정책 문서로 AI 기사를 작성하고 자동 팩트체크를 거쳐 편집자가 결정하는 로컬 뉴스룸이다. Streamlit에서 개표 현황, 후보별 득표율 추이, 기사 제작, 근거 문서, 승인·반려 이력을 볼 수 있다. 설치, Mermaid 아키텍처, 실행 명령과 포트폴리오 설명은 v1.0 가이드에 정리했다. [HANBIT AI NEWSROOM v1.0 가이드](agent/README_V1.md)
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run agent/web_app.py --server.address 127.0.0.1 --browser.gatherUsageStats=false
+```
+
+2026.12.02 Windows 11의 기존 Python 3.12.10 환경에서 무료 자동 테스트 26개, 원본 개표 데이터 150행의 1~10단계 검사, 보관 기사 10건 검증을 통과했다. Streamlit 1·5·10단계의 차트와 네 화면을 로컬 API로 점검했으며, 5단계 개표율 49.85%와 유효투표수 172,710표를 확인했다. 실제 모델 API 및 브라우저 화면의 시각 검수는 이번 검증 범위에 남아 있다.
+
 ### 최종 AI 뉴스 영상 시청
 
 [▶ 최종 뉴스 영상 시청하기 (Google Drive)](https://drive.google.com/file/d/1_a4BQ9g78F7yzgqDbPreUeiyYi9aAZip/view?usp=sharing)

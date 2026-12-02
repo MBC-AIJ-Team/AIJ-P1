@@ -1,0 +1,20 @@
+[theme]
+base = "dark"
+primaryColor = "#82C4FF"
+backgroundColor = "#0A1020"
+secondaryBackgroundColor = "#111D34"
+textColor = "#F4F7FF"
+borderColor = "#354966"
+baseRadius = "0.6rem"
+showWidgetBorder = true
+showSidebarBorder = true
+headingFontSizes = ["2.55rem", "1.55rem", "1.18rem"]
+headingFontWeights = [750, 700, 650]
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 720
+paddingTop = "2rem"
+
+[theme.sidebar]
+backgroundColor = "#080D17"
+secondaryBackgroundColor = "#152239"
+textColor = "#F4F7FF"
