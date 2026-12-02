@@ -10,6 +10,7 @@ from config import (
 from prompts import SYSTEM_PROMPT
 from tool_schema import TOOLS
 from tool_executor import execute_tool
+from newsroom import run_newsroom
 
 
 # OpenAI 클라이언트 생성
@@ -34,6 +35,7 @@ def run_agent(question: str):
     # 토큰 및 도구 호출 횟수 기록
     total_tokens = 0
     total_tool_calls = 0
+    article_run = None
 
     # Agent Loop
     for iteration in range(1, MAX_ITERATIONS + 1):
@@ -115,10 +117,17 @@ def run_agent(question: str):
 
                 print(f"[Input] {arguments}")
 
-                result = execute_tool(
-                    call.name,
-                    arguments
-                )
+                if call.name == 'generate_news_article':
+                    article_run = run_newsroom(arguments['step'])
+                    result = article_run
+                    # Never let a second LLM rewrite the verified article.
+                    validation = result.get('validation', {})
+                    draft = result.get('generation', {})
+                    print('[Newsroom]', result['status'])
+                    if result['status'] == 'review_required':
+                        return result['article'] + '\n\n자동 검증: PASS / 사람 검토 필요\n기사 ID: ' + draft['article_id'] + '\n저장 경로: ' + draft['file_path']
+                    return '기사 검증 또는 생성 실패. 승인 보류.\n' + json.dumps({'article_id': draft.get('article_id'), 'validation': validation, 'error_type': result.get('error_type')}, ensure_ascii=False)
+                result = execute_tool(call.name, arguments)
 
             except Exception:
 
