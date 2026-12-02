@@ -6,7 +6,7 @@ from functools import wraps
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from agent import run_agent
+from agent import VerifiedArticle, run_agent
 from config import MAX_ITERATIONS
 
 
@@ -262,7 +262,9 @@ class TestAgentLoop(unittest.TestCase):
             }},
         }
         usage = {}
-        self.assertEqual(run_agent("5단계 기사", usage=usage), tool.return_value["article"])
+        answer = run_agent("5단계 기사", usage=usage)
+        self.assertIsInstance(answer, VerifiedArticle)
+        self.assertEqual(answer, tool.return_value["article"])
         self.assertEqual(usage, dict(api_calls=2, tool_calls=1, input_tokens=220, output_tokens=80, total_tokens=300))
         create.assert_called_once()
 

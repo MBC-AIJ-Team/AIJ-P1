@@ -7,7 +7,7 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
-from agent import run_agent
+from agent import VerifiedArticle, run_agent
 from article_storage import read_article
 from config import BASE_DIR, MODEL_NAME
 from document_loader import load_documents
@@ -294,12 +294,14 @@ def question_panel():
     if ask:
         usage = {}
         with st.spinner("AI 응답 생성 중"):
-            st.session_state["answer"] = (run_agent(question, usage=usage), usage)
-    if "answer" in st.session_state:
-        result = st.session_state["answer"]
-        answer, usage = result if isinstance(result, tuple) else (result, {})
+            st.session_state["question_answer"] = (run_agent(question, usage=usage), usage)
+    if "question_answer" in st.session_state:
+        answer, usage = st.session_state["question_answer"]
         with st.container(border=True):
-            st.text(answer, width="stretch")
+            if isinstance(answer, VerifiedArticle):
+                st.text(answer, width="stretch")
+            else:
+                st.markdown(answer, unsafe_allow_html=False)
         if usage:
             show_usage(usage)
 

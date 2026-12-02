@@ -8,6 +8,10 @@ from tool_executor import execute_tool
 from tool_schema import TOOLS
 
 
+class VerifiedArticle(str):
+    """Verbatim article text returned by the verified newsroom workflow."""
+
+
 def add_usage(metrics, usage):
     for token_type in ("input_tokens", "output_tokens", "total_tokens"):
         value = usage.get(token_type)
@@ -17,8 +21,8 @@ def add_usage(metrics, usage):
             metrics[token_type] += value
 
 
-def run_agent(question: str, *, usage=None):
-    """Return the answer and optionally report SDK calls and token usage."""
+def run_agent(question: str, *, usage=None) -> str:
+    """Return an answer or a VerifiedArticle and optionally report usage."""
     metrics = usage if usage is not None else {}
     metrics.update(api_calls=0, tool_calls=0, input_tokens=0, output_tokens=0, total_tokens=0)
 
@@ -75,7 +79,7 @@ def run_agent(question: str, *, usage=None):
                     add_usage(metrics, writer_usage)
                 if result["status"] == "review_required":
                     print(f"[Newsroom] 자동 검증 PASS · 사람 검토 필요 · {result['generation']['article_id']}")
-                    return finish(result["article"])
+                    return finish(VerifiedArticle(result["article"]))
                 return finish("기사 생성 또는 자동 검증에 실패했습니다. 기사 검토에서 상태를 확인하세요.")
 
             messages.append({
